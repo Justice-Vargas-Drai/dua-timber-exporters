@@ -1,0 +1,22 @@
+Dec 03, 2026 6:00:24 PM com.amalitech.duatimber.cli.BatchTally main
+SEVERE: Batch tally failed; no report was produced
+com.amalitech.duatimber.tally.TallyFailedException: Tally stopped: data\VESSEL_042_manifest.log line 7: unknown consignment type 'TRANSHIPMENT'
+	at com.amalitech.duatimber.tally.TallyJob.await(TallyJob.java:64)
+	at com.amalitech.duatimber.tally.TallyJob.run(TallyJob.java:45)
+	at com.amalitech.duatimber.cli.BatchTally.dispatch(BatchTally.java:47)
+	at com.amalitech.duatimber.cli.BatchTally.main(BatchTally.java:31)
+Caused by: com.amalitech.duatimber.manifest.MalformedManifestException: data\VESSEL_042_manifest.log line 7: unknown consignment type 'TRANSHIPMENT'
+	at com.amalitech.duatimber.manifest.ManifestReader.parseLine(ManifestReader.java:52)
+	at com.amalitech.duatimber.manifest.ManifestReader.parseLines(ManifestReader.java:43)
+	at com.amalitech.duatimber.manifest.ManifestReader.read(ManifestReader.java:30)
+	at com.amalitech.duatimber.tally.TallyJob.lambda$run$0(TallyJob.java:41)
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:317)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+Caused by: java.lang.IllegalArgumentException: unknown consignment type 'TRANSHIPMENT'
+	at com.amalitech.duatimber.manifest.ManifestParser.parse(ManifestParser.java:26)
+	at com.amalitech.duatimber.manifest.ManifestReader.parseLine(ManifestReader.java:50)
+	... 7 more
+
+exit code: 1
