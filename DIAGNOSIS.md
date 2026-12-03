@@ -33,3 +33,98 @@ Raw output is in [`evidence/before/`](evidence/before/).
 - **Silent:** every bad report still prints normally, with no sign that it is incomplete. The
   first run even shows the right number of vessels while being 10.6 million kg short and
   missing 11 overweight containers.
+
+## 2. Defects, ranked by risk to the business
+
+Ranking criteria, applied to every defect, in this order:
+1. Can it let an overweight container sail without a flag (a fine or a refused shipment)?
+2. Is it silent, so the clerks cannot tell the report is wrong?
+3. How often does it happen on a busy day?
+
+### 1. Failures are swallowed, so a partial tally is published as complete
+- **Where:** `tally()` starts workers with `pool.execute` and ignores the result of
+  `awaitTermination`; `processFile` catches `IOException`, prints it and carries on.
+- **Root cause:** an exception in an `execute`d task never reaches `tally()`. The worker dies,
+  the pool starts a replacement and the other manifests carry on. `tally()` cannot tell a
+  complete run from a partial one, so `runOnce` prints whatever was gathered. A run that takes
+  longer than a minute is also printed while workers are still adding to it.
+- **Why intermittent:** it only shows when something fails, and the crashes behind it are
+  themselves timing-dependent (defect 2).
+- **Risk:** it turns every other failure into a normal-looking report. Stack traces scroll past
+  on the console, but nothing in the report says it is incomplete.
+- **Planned fix:** collect every task's result through `Future.get()`, so a failure reaches the
+  caller; stop the run with an error naming the manifest instead of printing totals.
+
+### 2. The overweight-flag list is shared without protection
+- **Where:** `warnings` (an `ArrayList`) and `addWarning`.
+- **Root cause:** `addWarning` loops over the list while other workers add to it. The list's
+  iterator detects the change and throws `ConcurrentModificationException`, killing that worker
+  with the rest of its manifest unread. Two unprotected `add` calls can also write into the same
+  slot, losing a flag, and "check if seen, then add" lets two workers both add the same flag.
+- **Why intermittent:** another worker has to add a flag in the middle of the loop. With 16
+  threads that happens in a few runs per hundred; with one thread nothing else can add, so never.
+- **Risk:** overweight containers disappear from the list the clerks act on, and the rest of that
+  vessel's weight is lost with them.
+- **Planned fix:** stop sharing it. Each manifest task builds its own flags, and the main thread
+  merges them into a `LinkedHashSet`, a set because each flag must appear once.
+
+### 3. Manifest readers are never closed
+- **Where:** `processFile` opens `openLog(f)` and never closes it.
+- **Root cause:** no try-with-resources, so every manifest keeps an operating-system file handle
+  open until the garbage collector happens to release it.
+- **Why deterministic:** it happens on every read, with any number of threads (7,500 opened and
+  0 closed on one thread). The failure it causes, being unable to open new manifests, only
+  appears once enough handles pile up, which is why it shows "after processing enough".
+- **Risk:** on a long busy day the job cannot open manifests, and because of defect 1 those
+  manifests are skipped without anyone being told.
+- **Planned fix:** try-with-resources, so every reader is closed on every path; opened must
+  equal closed.
+
+### 4. The overweight count loses updates
+- **Where:** `overweightContainers = overweightContainers + 1`.
+- **Root cause:** this is three steps: read, add one, write. Two workers read 240 at the same
+  moment, both write 241, and one overweight container is no longer counted. The field is also
+  not `volatile`, so nothing guarantees one thread even sees another thread's write.
+- **Why intermittent:** the two workers' steps must interleave within nanoseconds, so it depends
+  on timing and load.
+- **Risk:** the headline count understates the overweight containers (240 and 233 against 251).
+- **Planned fix:** each task counts its own manifest; the main thread adds the counts together.
+
+### 5. Per-vessel totals live in a shared `HashMap`
+- **Where:** `totals.put(key, totals.getOrDefault(key, 0L) + value)`.
+- **Root cause:** each vessel is written by only one worker, but every worker shares the map's
+  internal table. When the map grows, one worker copies its entries into a larger table while
+  another inserts into the old one: that entry is lost, the vessel's total restarts from zero or
+  the vessel is stored twice. That is how a report shows 149 vessels when there are 150. Marking
+  the field `final` does not help: it fixes which map the field points to, not the map's contents.
+- **Why intermittent:** an insert must overlap a resize or another insert in the same bucket.
+- **Risk:** wrong weight per vessel and in total (10 to 13 million kg short in the runs above).
+- **Planned fix:** each task totals its own manifest; the main thread merges the per-task totals.
+
+### 6. An unknown consignment type is silently ignored (latent)
+- **Where:** `if DOMESTIC ... else if EXPORT`, with no final `else`; the limits 28000 and
+  26000 are written inline in two copied branches.
+- **Root cause:** any other type falls through both branches: it adds 0 kg and is never checked
+  against a limit. The code compiles and runs as normal.
+- **Why deterministic but latent:** all 9,000 sample lines are DOMESTIC or EXPORT, so nothing
+  shows today. When transhipment loads arrive, every one of them is affected, every time.
+- **Risk:** next quarter, every transhipment container sails without a weight check.
+- **Planned fix:** model consignment types as a sealed hierarchy with a `switch` that has no
+  `default`, so a new type does not compile until its limit is defined; reject unknown codes
+  with the file and line.
+
+### 7. A malformed line kills its worker (latent)
+- **Where:** `line.split(",")` followed by `p[3]` and `Long.parseLong`, with no validation.
+- **Root cause:** a short or non-numeric line throws an exception that is not caught, which
+  follows the path of defect 1: the rest of that manifest is silently dropped.
+- **Why latent:** today's sample data is clean; one bad line in a real manifest triggers it.
+- **Planned fix:** validate each line and fail with the manifest name and line number.
+
+## 3. The most dangerous defect for this business
+
+Defect 1. On its own it loses nothing, but it is the reason every other failure is invisible.
+A crashed worker, a manifest that could not be opened, a bad line or a slow run all produce a
+report that looks complete. For a business where one missed overweight container means a fine or
+a refused shipment, a wrong report that looks right is worse than a crash: the clerks trust it,
+and stop checking by hand.
+
