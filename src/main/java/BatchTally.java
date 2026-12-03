@@ -15,10 +15,10 @@ public class BatchTally {
     static final int RECORDS_PER_FILE = 60;
     static final Path DATA = Paths.get("data");
 
-    // Shared tallies. These are final, so they are safe to share... right?
-    final Map<String, Long> totals = new HashMap<>();   // kilograms loaded per vessel
-    long overweightContainers = 0;                                   // containers over their legal limit
-    final List<String> warnings = new ArrayList<>();     // one flag per overweight container
+    // Merged on the main thread only, after every worker has returned its own tally.
+    final Map<String, Long> totals = new HashMap<>();
+    long overweightContainers = 0;
+    final Set<String> warnings = new LinkedHashSet<>();
 
     // Counts every log reader opened and closed. The stress mode reports them.
     static final AtomicInteger READERS_OPENED = new AtomicInteger();
@@ -34,8 +34,19 @@ public class BatchTally {
         }
     }
 
-    // Read one log file and add its records to the shared tallies.
-    void processFile(Path f) {
+    // One manifest's tally. Immutable, so a worker can hand it to the main thread safely.
+    record ManifestTally(Map<String, Long> totals, long overweightContainers, List<String> warnings) {
+        ManifestTally {
+            totals = Map.copyOf(totals);
+            warnings = List.copyOf(warnings);
+        }
+    }
+
+    // Read one manifest and tally it on its own; nothing here is shared with other workers.
+    ManifestTally processFile(Path f) {
+        Map<String, Long> fileTotals = new HashMap<>();
+        List<String> fileWarnings = new ArrayList<>();
+        long fileOverweight = 0;
         try (BufferedReader r = openLog(f)) {
             String line;
             while ((line = r.readLine()) != null) {
@@ -45,41 +56,50 @@ public class BatchTally {
                 String type = p[2];
                 long value = Long.parseLong(p[3]);
                 if (type.equals("DOMESTIC")) {
-                    totals.put(key, totals.getOrDefault(key, 0L) + value);
+                    fileTotals.merge(key, value, Long::sum);
                     if (value > 28000) {
-                        overweightContainers = overweightContainers + 1;
-                        addWarning("Overweight: " + id + " on " + key + ", " + value + " kg (domestic limit 28000)");
+                        fileOverweight++;
+                        fileWarnings.add("Overweight: " + id + " on " + key + ", " + value + " kg (domestic limit 28000)");
                     }
                 } else if (type.equals("EXPORT")) {
-                    totals.put(key, totals.getOrDefault(key, 0L) + value);
+                    fileTotals.merge(key, value, Long::sum);
                     if (value > 26000) {
-                        overweightContainers = overweightContainers + 1;
-                        addWarning("Overweight: " + id + " on " + key + ", " + value + " kg (export limit 26000)");
+                        fileOverweight++;
+                        fileWarnings.add("Overweight: " + id + " on " + key + ", " + value + " kg (export limit 26000)");
                     }
                 }
             }
         } catch (IOException e) {
             System.out.println("could not read " + f + ": " + e.getMessage());
         }
-    }
-
-    void addWarning(String msg) {
-        boolean seen = false;
-        for (String w : warnings) {
-            if (w.equals(msg)) { seen = true; break; }
-        }
-        if (!seen) warnings.add(msg);
+        return new ManifestTally(fileTotals, fileOverweight, fileWarnings);
     }
 
     long tally(int threads) throws Exception {
-        totals.clear(); overweightContainers = 0; warnings.clear();
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        for (Path f : listData()) pool.execute(() -> processFile(f));
-        pool.shutdown();
-        pool.awaitTermination(1, TimeUnit.MINUTES);
+        totals.clear();
+        overweightContainers = 0;
+        warnings.clear();
+        List<Callable<ManifestTally>> tasks = new ArrayList<>();
+        for (Path f : listData()) {
+            tasks.add(() -> processFile(f));
+        }
+        List<Future<ManifestTally>> results;
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            results = pool.invokeAll(tasks);
+        }
+        for (Future<ManifestTally> result : results) {
+            merge(result.get());
+        }
         long grand = 0;
         for (long v : totals.values()) grand += v;
         return grand;
+    }
+
+    // Runs on the main thread only, after the pool has finished.
+    private void merge(ManifestTally manifest) {
+        manifest.totals().forEach((vessel, kg) -> totals.merge(vessel, kg, Long::sum));
+        overweightContainers += manifest.overweightContainers();
+        warnings.addAll(manifest.warnings());
     }
 
     void runOnce() throws Exception {
