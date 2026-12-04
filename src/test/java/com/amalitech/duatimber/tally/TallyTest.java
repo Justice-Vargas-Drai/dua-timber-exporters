@@ -3,11 +3,27 @@ package com.amalitech.duatimber.tally;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class TallyTest {
+
+    @Test
+    void changingTheInputsAfterwardsDoesNotChangeTheTally() {
+        Map<String, Long> totals = new HashMap<>(Map.of("VESSEL_001", 100L));
+        Set<String> flags = new LinkedHashSet<>(Set.of("flag A"));
+        Tally tally = new Tally(totals, 1, flags);
+
+        totals.put("VESSEL_002", 50L);
+        flags.add("flag B");
+
+        assertAll(
+                () -> assertEquals(Map.of("VESSEL_001", 100L), tally.vesselTotalsKg()),
+                () -> assertEquals(Set.of("flag A"), tally.overweightFlags()));
+    }
 
     @Test
     void plusAddsWeightsOfTheSameVessel() {

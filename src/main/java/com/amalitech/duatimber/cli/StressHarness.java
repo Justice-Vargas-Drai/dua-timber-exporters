@@ -27,7 +27,7 @@ class StressHarness {
     void run(int runs, int threads) throws IOException {
         ExpectedResult expected = ExpectedResult.read(dataDirectory.resolve(EXPECTED_FILE));
         ReaderCounter readerCounter = new ReaderCounter();
-        TallyJob job = BatchTally.newTallyJob(readerCounter);
+        TallyJob job = TallyJob.create(readerCounter);
         wrongRuns = 0;
         failedRuns = 0;
         for (int run = 0; run < runs; run++) {

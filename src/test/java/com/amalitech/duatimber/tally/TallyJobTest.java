@@ -6,8 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.amalitech.duatimber.manifest.MalformedManifestException;
-import com.amalitech.duatimber.manifest.ManifestParser;
-import com.amalitech.duatimber.manifest.ManifestReader;
 import com.amalitech.duatimber.manifest.ReaderCounter;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -19,9 +17,7 @@ class TallyJobTest {
     private static final int THREADS = 4;
 
     private final ReaderCounter readerCounter = new ReaderCounter();
-    private final TallyJob job = new TallyJob(
-            new ManifestReader(new ManifestParser(), readerCounter),
-            new ManifestTallier(new LegalWeightLimits()));
+    private final TallyJob job = TallyJob.create(readerCounter);
 
     @TempDir
     Path directory;
@@ -51,6 +47,14 @@ class TallyJobTest {
                 () -> assertEquals("Tally stopped: " + broken
                         + " line 1: unknown consignment type 'TRANSHIPMENT'", error.getMessage()),
                 () -> assertInstanceOf(MalformedManifestException.class, error.getCause()));
+    }
+
+    @Test
+    void rejectsFewerThanOneThread() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> job.run(directory, 0));
+
+        assertEquals("threads must be at least 1 but was 0", error.getMessage());
     }
 
     private Path write(String vesselId, String content) throws IOException {

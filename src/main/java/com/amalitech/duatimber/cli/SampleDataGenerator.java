@@ -16,9 +16,9 @@ class SampleDataGenerator {
     private static final int MIN_WEIGHT_KG = 16_000;
     private static final int WEIGHT_RANGE_KG = 10_600;
     // Deliberately not taken from LegalWeightLimits: the expected answer must not share a bug
-    // with the code it checks.
-    private static final long DOMESTIC_LIMIT_KG = 28_000;
-    private static final long EXPORT_LIMIT_KG = 26_000;
+    // with the code it checks. SampleDataGeneratorTest fails if the two ever disagree.
+    static final long DOMESTIC_LIMIT_KG = 28_000;
+    static final long EXPORT_LIMIT_KG = 26_000;
 
     private final Path dataDirectory;
     private final Random random = new Random(RANDOM_SEED);

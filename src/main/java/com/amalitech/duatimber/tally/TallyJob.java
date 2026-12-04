@@ -1,6 +1,8 @@
 package com.amalitech.duatimber.tally;
 
+import com.amalitech.duatimber.manifest.ManifestParser;
 import com.amalitech.duatimber.manifest.ManifestReader;
+import com.amalitech.duatimber.manifest.ReaderCounter;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.DirectoryStream;
@@ -30,12 +32,22 @@ public class TallyJob {
         this.tallier = tallier;
     }
 
+    /** Builds a job with the standard parser and legal limits, counting readers in the counter. */
+    public static TallyJob create(ReaderCounter readerCounter) {
+        return new TallyJob(new ManifestReader(new ManifestParser(), readerCounter),
+                new ManifestTallier(new LegalWeightLimits()));
+    }
+
     /**
      * Tallies every manifest in {@code directory}.
      *
+     * @throws IllegalArgumentException if {@code threads} is less than 1
      * @throws TallyFailedException if any manifest cannot be read or tallied
      */
     public Tally run(Path directory, int threads) {
+        if (threads < 1) {
+            throw new IllegalArgumentException("threads must be at least 1 but was " + threads);
+        }
         List<Callable<Tally>> tasks = new ArrayList<>();
         for (Path manifest : listManifests(directory)) {
             tasks.add(() -> tallier.tally(reader.read(manifest)));
