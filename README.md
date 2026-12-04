@@ -1,42 +1,77 @@
 # Dua Timber Exporters: Daily Manifest Tally
 
-Starter repository for the **Java Advanced** applied lab. Read the lab brief
-alongside this repository; it explains the business, what you must deliver, and how
-your work is assessed.
+![build](https://github.com/Justice-Vargas-Drai/dua-timber-exporters/actions/workflows/build.yml/badge.svg)
 
-## What this is
+Reads the port's manifest files, one per vessel, totals the weight loaded on each vessel and
+flags every container over its legal limit (domestic 28,000 kg, export 26,000 kg) before the
+ship sails.
 
-This is the tally that reads the port's manifests, one per vessel, totals the weight loaded on each vessel and flags every container over its legal limit. It passes casual use, but under load it is unreliable: the totals are
-sometimes wrong, now and then it crashes, and it leaks resources the longer it runs.
-Your job is to work out why, fix it properly, and prove it is fixed, without changing
-what it reports.
+The starter version was wrong under load, crashed now and then and leaked a file handle per
+manifest. This version is correct under load, closes every file, and stops with a clear error
+instead of printing a partial report. The full account is in [DIAGNOSIS.md](DIAGNOSIS.md):
+the defects ranked by business risk, before-and-after stress evidence, and the design notes.
 
-## Running it
+| Stress mode, 200 runs on 16 threads | Before | After |
+|---|---|---|
+| Wrong runs | 199 to 200 | 0 |
+| Runs with a crashed worker | 8 to 10 | 0 |
+| Readers closed of 30,000 opened | 0 | 30,000 |
 
-Plain Java, no external dependencies. You need JDK 21. Sample data is already in `data/`.
+## Requirements
+
+- JDK 21 (`java -version` and `mvn -v` should both report 21)
+- Maven 3.9 or later
+
+If several JDKs are installed, point `JAVA_HOME` at JDK 21 before building.
+
+## Build and test
+
+Run every command from the project root; the program reads its manifests from `data/`.
+The commands are the same in Git Bash, PowerShell and macOS or Linux terminals.
 
 ```bash
-javac -d target/classes src/main/java/BatchTally.java
-
-# run the job once and print the vessel totals and overweight flags
-java -cp target/classes BatchTally run
-
-# reproduce the failures: runs the job many times and compares each result
-# with the known correct answer (default 200 runs on 16 threads)
-java -cp target/classes BatchTally stress
-java -cp target/classes BatchTally stress 500 8     # runs, then threads
-
-# regenerate the sample data (optional; rewrites data/ and the expected answer)
-java -cp target/classes BatchTally generate
+mvn -q clean package
 ```
 
-Run `stress` first, before changing anything. It is your evidence: note how many runs
-come out wrong, how many had a worker thread crash, and the count of log readers opened
-and closed. Run it again after each fix.
+This compiles the code, runs the unit tests and the concurrency regression test (200 full
+tallies on 16 threads against the known answer), and builds `target/dua-timber-exporters.jar`.
 
-## What to hand in
+## Run
 
-See the lab brief: DIAGNOSIS.md, committed before your first code change and using the
-stress results as evidence; a corrected version that is right under load, with before and
-after stress results; a short design rationale; and one improvement. You will talk
-through your work in a live review.
+```bash
+# print today's report: vessels, total weight, overweight containers
+java -jar target/dua-timber-exporters.jar run
+
+# check the tally under load against the known answer (default 200 runs on 16 threads)
+java -jar target/dua-timber-exporters.jar stress
+java -jar target/dua-timber-exporters.jar stress 500 8
+
+# regenerate the sample data and its expected answer (rewrites data/)
+java -jar target/dua-timber-exporters.jar generate
+```
+
+If any manifest cannot be read or contains a bad line, the tally prints no report, logs the
+manifest and line number with the stack trace, and exits with code 1.
+
+## Project structure
+
+| Package | Responsibility |
+|---|---|
+| `com.amalitech.duatimber.manifest` | Reads manifest files and turns each line into a `Consignment`, a sealed type with `DomesticConsignment` and `ExportConsignment` records; rejects bad lines with the file and line number |
+| `com.amalitech.duatimber.tally` | Applies the legal limits (`LegalWeightLimits`) and tallies every manifest on a worker pool (`TallyJob`), with no mutable state shared between threads |
+| `com.amalitech.duatimber.cli` | The `run`, `stress` and `generate` commands |
+
+Adding a consignment type, such as the coming transhipment loads, is described step by step in
+[DIAGNOSIS.md, section 5](DIAGNOSIS.md#5-design-notes).
+
+## Evidence and continuous integration
+
+- `evidence/before/`: stress and report output from the starter, captured before any change.
+- `evidence/after/`: the same stress run after each fix, and a bad manifest before and after.
+- GitHub Actions (`.github/workflows/build.yml`) builds, runs every test and runs a 500-run
+  stress check on JDK 21 for every push and pull request.
+
+## Code style
+
+Follows the AmaliTech Coding Standards (Java Edition). Indentation is four spaces, kept from
+the starter so that the before-and-after diffs show only real changes.
