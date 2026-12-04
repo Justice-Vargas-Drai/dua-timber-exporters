@@ -1,10 +1,11 @@
 package com.amalitech.duatimber.manifest;
 
 import java.io.BufferedReader;
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,14 +55,24 @@ public class ManifestReader {
     }
 
     private BufferedReader open(Path manifest) throws IOException {
-        FileReader file = new FileReader(manifest.toFile(), StandardCharsets.UTF_8);
+        BufferedReader file = Files.newBufferedReader(manifest, StandardCharsets.UTF_8);
         readerCounter.recordOpened();
-        return new BufferedReader(file) {
-            @Override
-            public void close() throws IOException {
-                readerCounter.recordClosed();
-                super.close();
-            }
-        };
+        return new CountedReader(file, readerCounter);
+    }
+
+    /** A reader that records its own closing, so a leak shows as opened minus closed. */
+    private static final class CountedReader extends BufferedReader {
+        private final ReaderCounter readerCounter;
+
+        CountedReader(Reader file, ReaderCounter readerCounter) {
+            super(file);
+            this.readerCounter = readerCounter;
+        }
+
+        @Override
+        public void close() throws IOException {
+            readerCounter.recordClosed();
+            super.close();
+        }
     }
 }
