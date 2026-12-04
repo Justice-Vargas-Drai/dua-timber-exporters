@@ -1,15 +1,13 @@
 # Diagnosis: Dua Timber Exporters daily manifest tally
 
-Written before any code change, against the
-unchanged sample data: 150 manifests, 9,000 containers.
+Sections 1 to 3 were written and committed before any code change. All runs on JDK 21.0.13
+(Temurin), Windows 11, against the unchanged sample data: 150 manifests, 9,000 containers.
 Correct answer (`data/EXPECTED.txt`): 191,802,923 kg loaded, 251 overweight containers, 251 flags.
 
 **Result after the fixes:** 200 of 200 stress runs correct (before: 199 to 200 wrong), every
-fix 2 removed the races and was faster still. The final version validates every line and
-builds immutable records, yet runs at the starter's speed, so correctness was not bought by
-making threads wait.
-manifest line now stops the run with its file and line, where it was dropped without a word.
-Before-and-after evidence is in section 4; design notes in section 5.
+reader closed (30,000 of 30,000; before: 0), at the starter's speed (4.8 s against 4.8 to
+5.4 s). A bad manifest line now stops the run with its file and line, where it was dropped
+without a word. Before-and-after evidence is in section 4; design notes in section 5.
 
 ## 1. What the stress harness shows
 
@@ -135,3 +133,81 @@ report that looks complete. For a business where one missed overweight container
 a refused shipment, a wrong report that looks right is worse than a crash: the clerks trust it,
 and stop checking by hand.
 
+## 4. Evidence: before and after
+
+Every row is `stress` (200 runs, 16 threads) unless stated. Raw output is in `evidence/`.
+
+| Stage | Wrong | Crashed | Readers opened / closed | Time | File |
+|---|---|---|---|---|---|
+| Before, first run | 199 | 8 | 30,000 / 0 | 5.41 s | `before/stress-200x16-a.txt` |
+| Before, second run | 200 | 10 | 30,000 / 0 | 4.82 s | `before/stress-200x16-b.txt` |
+| Fix 1: close every reader | 199 | 10 | 30,000 / 30,000 | 4.82 s | `after/01-close-readers.txt` |
+| Fix 2: stop sharing tallies | 0 | 0 | 30,000 / 30,000 | 3.81 s | `after/02-stop-sharing-tallies.txt` |
+| Packages and sealed types | 0 | 0 | 30,000 / 30,000 | 4.80 s | `after/03-packages-and-sealed-types.txt` |
+
+Each fix changed only the numbers it should: fix 1 balanced the readers but left the races;
+fix 2 removed the races and was faster still. The final version validates every line and
+builds immutable records, yet runs at the starter's speed, so correctness was not bought by
+making threads wait.
+
+A bad line, on a copy of the data with overweight export container DUA042-07 (26,500 kg)
+relabelled `TRANSHIPMENT`:
+- **Before** (`before/bad-manifest-original.txt`, one thread so no race interferes): 26,500 kg
+  short, 250 overweight instead of 251, no crash, no warning. The overweight container sails.
+- **After** (`after/04-bad-manifest-stops-the-run.txt`): no report; the error names
+  `VESSEL_042_manifest.log line 7`, and the exit code is 1.
+
+Every push also runs a 200-run regression test and a 500-run stress check on GitHub Actions.
+
+## 5. Design notes
+
+### Why no shared state, rather than thread-safe shared state
+Three ways to make the tally correct under load were considered:
+1. **Lock everything** with `synchronized`: correct, but workers queue for the lock, which the
+   brief rules out.
+2. **Concurrent collections** (`ConcurrentHashMap.merge`, `LongAdder`, a concurrent set): each
+   structure is safe on its own, but the weight, count and flag of one container are three
+   separate updates, and flags arrive in a different order every run.
+3. **Share nothing (chosen):** each worker tallies one manifest into its own immutable `Tally`;
+   only the calling thread combines them, after `Future.get()`.
+
+Option 3 has nothing to lock, and `Future.get()` gives both a guarantee that the worker's
+results are visible and every worker's failure. It merges in file order, so the report is the
+same every run, and each part can be unit-tested without threads. The one object that is
+genuinely shared, `ReaderCounter`, is a plain counter, so it uses `AtomicInteger`.
+
+### Why a failure stops the run
+A bad or unreadable manifest now produces no report and exit code 1, naming the file and line.
+Skipping the bad line and reporting the rest was rejected: a skipped line can be an overweight
+container, and a complete-looking report that is wrong is the failure this business fears most.
+
+### How transhipment loads slot in
+1. Add `TranshipmentConsignment` (a record) in `manifest`, and add it to the `permits` list of
+   `Consignment`.
+2. The build now fails in `tally/LegalWeightLimits.limitFor` ("the switch expression does not
+   cover all possible input values") until its limit is added. It is the only place a limit is
+   chosen, and it has no `default`, so it cannot be missed.
+3. Add `case "TRANSHIPMENT"` to `ManifestParser`. This is the one step the compiler cannot
+   check, because the type arrives as text; forgetting it fails at the first transhipment line
+   with the file and line, never silently (`ManifestParserTest.rejectsUnknownConsignmentType`).
+
+`TallyJob`, `ManifestTallier` and `Tally`, where all the concurrency lives, do not change, so
+the new type cannot reintroduce the races; the CI guard would catch it if it did.
+
+### Packages and visibility
+Split by feature: `manifest` reads and validates files, `tally` applies limits and runs the
+workers, `cli` handles commands and the stress harness. A new manifest format touches only
+`manifest`; a new rule only `tally`. Only `ManifestReader` can record a reader as opened or
+closed, because those methods are package-private. The report text, the harness's checks and
+its output lines are unchanged from the starter, so before and after compare like for like.
+
+## 6. Improvement: a concurrency guard on every push
+
+`ConcurrencyRegressionTest` runs the full tally 200 times on 16 threads against the known
+answer and checks every reader is closed, and GitHub Actions runs it, with a 500-run stress
+check, on every push and pull request.
+
+**Value:** the operations lead asked that adding transhipment must not bring these bugs back.
+The stress mode only protects them if someone remembers to run it and read it; this makes the
+check automatic, so a change that shares state again fails the build before it reaches the
+clerks. Checked by putting a shared `HashMap` back: the test failed.
