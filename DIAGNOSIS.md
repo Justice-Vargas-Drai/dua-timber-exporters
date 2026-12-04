@@ -4,6 +4,13 @@ Written before any code change, against the
 unchanged sample data: 150 manifests, 9,000 containers.
 Correct answer (`data/EXPECTED.txt`): 191,802,923 kg loaded, 251 overweight containers, 251 flags.
 
+**Result after the fixes:** 200 of 200 stress runs correct (before: 199 to 200 wrong), every
+fix 2 removed the races and was faster still. The final version validates every line and
+builds immutable records, yet runs at the starter's speed, so correctness was not bought by
+making threads wait.
+manifest line now stops the run with its file and line, where it was dropped without a word.
+Before-and-after evidence is in section 4; design notes in section 5.
+
 ## 1. What the stress harness shows
 
 | Command | Wrong runs | Runs with a crashed worker | Readers opened / closed | Time |
@@ -52,7 +59,7 @@ Ranking criteria, applied to every defect, in this order:
   themselves timing-dependent (defect 2).
 - **Risk:** it turns every other failure into a normal-looking report. Stack traces scroll past
   on the console, but nothing in the report says it is incomplete.
-- **Planned fix:** collect every task's result through `Future.get()`, so a failure reaches the
+- **Fix:** collect every task's result through `Future.get()`, so a failure reaches the
   caller; stop the run with an error naming the manifest instead of printing totals.
 
 ### 2. The overweight-flag list is shared without protection
@@ -65,7 +72,7 @@ Ranking criteria, applied to every defect, in this order:
   threads that happens in a few runs per hundred; with one thread nothing else can add, so never.
 - **Risk:** overweight containers disappear from the list the clerks act on, and the rest of that
   vessel's weight is lost with them.
-- **Planned fix:** stop sharing it. Each manifest task builds its own flags, and the main thread
+- **Fix:** stop sharing it. Each manifest task builds its own flags, and the main thread
   merges them into a `LinkedHashSet`, a set because each flag must appear once.
 
 ### 3. Manifest readers are never closed
@@ -77,7 +84,7 @@ Ranking criteria, applied to every defect, in this order:
   appears once enough handles pile up, which is why it shows "after processing enough".
 - **Risk:** on a long busy day the job cannot open manifests, and because of defect 1 those
   manifests are skipped without anyone being told.
-- **Planned fix:** try-with-resources, so every reader is closed on every path; opened must
+- **Fix:** try-with-resources, so every reader is closed on every path; opened must
   equal closed.
 
 ### 4. The overweight count loses updates
@@ -88,7 +95,7 @@ Ranking criteria, applied to every defect, in this order:
 - **Why intermittent:** the two workers' steps must interleave within nanoseconds, so it depends
   on timing and load.
 - **Risk:** the headline count understates the overweight containers (240 and 233 against 251).
-- **Planned fix:** each task counts its own manifest; the main thread adds the counts together.
+- **Fix:** each task counts its own manifest; the main thread adds the counts together.
 
 ### 5. Per-vessel totals live in a shared `HashMap`
 - **Where:** `totals.put(key, totals.getOrDefault(key, 0L) + value)`.
@@ -99,7 +106,7 @@ Ranking criteria, applied to every defect, in this order:
   the field `final` does not help: it fixes which map the field points to, not the map's contents.
 - **Why intermittent:** an insert must overlap a resize or another insert in the same bucket.
 - **Risk:** wrong weight per vessel and in total (10 to 13 million kg short in the runs above).
-- **Planned fix:** each task totals its own manifest; the main thread merges the per-task totals.
+- **Fix:** each task totals its own manifest; the main thread merges the per-task totals.
 
 ### 6. An unknown consignment type is silently ignored (latent)
 - **Where:** `if DOMESTIC ... else if EXPORT`, with no final `else`; the limits 28000 and
@@ -109,7 +116,7 @@ Ranking criteria, applied to every defect, in this order:
 - **Why deterministic but latent:** all 9,000 sample lines are DOMESTIC or EXPORT, so nothing
   shows today. When transhipment loads arrive, every one of them is affected, every time.
 - **Risk:** next quarter, every transhipment container sails without a weight check.
-- **Planned fix:** model consignment types as a sealed hierarchy with a `switch` that has no
+- **Fix:** model consignment types as a sealed hierarchy with a `switch` that has no
   `default`, so a new type does not compile until its limit is defined; reject unknown codes
   with the file and line.
 
@@ -118,7 +125,7 @@ Ranking criteria, applied to every defect, in this order:
 - **Root cause:** a short or non-numeric line throws an exception that is not caught, which
   follows the path of defect 1: the rest of that manifest is silently dropped.
 - **Why latent:** today's sample data is clean; one bad line in a real manifest triggers it.
-- **Planned fix:** validate each line and fail with the manifest name and line number.
+- **Fix:** validate each line and fail with the manifest name and line number.
 
 ## 3. The most dangerous defect for this business
 
