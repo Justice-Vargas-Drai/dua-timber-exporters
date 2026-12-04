@@ -48,10 +48,13 @@ java -jar target/dua-timber-exporters.jar stress 500 8
 
 # regenerate the sample data and its expected answer (rewrites data/)
 java -jar target/dua-timber-exporters.jar generate
+
+# read manifests from another directory (quoted so PowerShell passes it whole)
+java "-Dduatimber.data=path/to/manifests" -jar target/dua-timber-exporters.jar run
 ```
 
-If any manifest cannot be read or contains a bad line, the tally prints no report, logs the
-manifest and line number with the stack trace, and exits with code 1.
+Exit codes: `0` success; `1` the tally failed, so no report was printed and the manifest and
+line are logged with the stack trace; `2` the command line was wrong, so the usage is printed.
 
 ## Project structure
 

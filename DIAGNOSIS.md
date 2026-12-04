@@ -180,6 +180,8 @@ genuinely shared, `ReaderCounter`, is a plain counter, so it uses `AtomicInteger
 A bad or unreadable manifest now produces no report and exit code 1, naming the file and line.
 Skipping the bad line and reporting the rest was rejected: a skipped line can be an overweight
 container, and a complete-looking report that is wrong is the failure this business fears most.
+A wrong command or argument is a usage error instead: it prints the usage and exits with code
+2, so an operator can tell a typo from a failed tally.
 
 ### How transhipment loads slot in
 1. Add `TranshipmentConsignment` (a record) in `manifest`, and add it to the `permits` list of
@@ -197,9 +199,11 @@ the new type cannot reintroduce the races; the CI guard would catch it if it did
 ### Packages and visibility
 Split by feature: `manifest` reads and validates files, `tally` applies limits and runs the
 workers, `cli` handles commands and the stress harness. A new manifest format touches only
-`manifest`; a new rule only `tally`. Only `ManifestReader` can record a reader as opened or
-closed, because those methods are package-private. The report text, the harness's checks and
-its output lines are unchanged from the starter, so before and after compare like for like.
+`manifest`; a new rule only `tally`. `TallyJob.create` builds the standard job inside `tally`,
+so the command line, the stress harness and the tests all run the same assembly without
+depending on each other. Only `ManifestReader` can record a reader as opened or closed,
+because those methods are package-private. The report text, the harness's checks and its
+output lines are unchanged from the starter, so before and after compare like for like.
 
 ## 6. Improvement: a concurrency guard on every push
 
